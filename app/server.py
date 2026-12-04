@@ -25,7 +25,7 @@ import numpy as np
 import soundfile as sf
 import uvicorn
 from fastapi import FastAPI
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -64,6 +64,36 @@ def _wav_b64(x, sr):
     return base64.b64encode(buf.getvalue()).decode('ascii')
 
 
+# ── 她说过的话留个底，对话记录里点一下能重放 ──────────────
+# 合成一次就存一份 wav 到 out/voice/（out/ 不进仓库，也不会污染素材目录）。
+# 名字用毫秒时间戳，天然不重复；只留最近 80 句，太老的自动删掉。
+VOICE_DIR = os.path.join(os.path.dirname(HERE), 'out', 'voice')
+VOICE_KEEP = 80
+
+
+def _trim_voice():
+    try:
+        names = sorted(n for n in os.listdir(VOICE_DIR) if n.endswith('.wav'))
+        for n in names[:-VOICE_KEEP]:
+            os.remove(os.path.join(VOICE_DIR, n))
+    except Exception:
+        pass
+
+
+def _save_voice(wav):
+    """把这一句的 wav 存下来，返回文件名；存不下来就返回 None（只影响重放）。"""
+    try:
+        os.makedirs(VOICE_DIR, exist_ok=True)
+        name = '%d.wav' % int(time.time() * 1000)
+        with open(os.path.join(VOICE_DIR, name), 'wb') as f:
+            f.write(wav)
+        _trim_voice()
+        return name
+    except Exception as e:
+        print('  [voice] 这句没存下来，重放会没有：%s' % str(e)[:80], flush=True)
+        return None
+
+
 def answer(user_text):
     """走一遍：想好 -> （有声时）翻成日语 -> 用她的声音念出来。
 
@@ -75,6 +105,7 @@ def answer(user_text):
         ensure_voice()                  # 哑了就先把嗓子叫起来（最多等 45 秒）
     cn, jp, mood = cc.ask_llm(HISTORY, user_text)
     audio = None
+    voice_file = None
     if voice and jp:
         try:
             wav = cc.synth(jp)
@@ -82,6 +113,7 @@ def answer(user_text):
             if x.ndim > 1:
                 x = x.mean(axis=1)
             audio = _wav_b64(x, sr)
+            voice_file = _save_voice(wav)   # 留一份给对话记录重放用
         except Exception as e:
             print('  [voice] 这句没合成出来，只打字：%s' % str(e)[:80], flush=True)
     HISTORY.append({'role': 'user', 'content': user_text})
@@ -89,7 +121,8 @@ def answer(user_text):
     del HISTORY[:-24]   # 保留 12 轮，别让刚才的玩笑太快掉出上下文
     # mood = 这句话的心情（'轻笑'、'害羞' 这些，本来只给嗓子加音效用）。
     # 网页拿它来**换脸**——她说话的时候表情跟着情绪走（宝宝 2026-10-11 定的）。
-    return {'cn': cn, 'jp': jp, 'audio': audio, 'mood': mood}
+    # voice_file = 存在 out/voice/ 里的那个文件名，点对话记录时网页拿它重放。
+    return {'cn': cn, 'jp': jp, 'audio': audio, 'mood': mood, 'voice': voice_file}
 
 
 class Say(BaseModel):
@@ -183,6 +216,17 @@ def api_say(body: Say):
         import traceback
         traceback.print_exc()
         return JSONResponse({'error': str(e)}, status_code=500)
+
+
+@app.get('/api/voice/{name}')
+def api_voice(name: str):
+    """重放她以前说过的那一句（对话记录里点一下就走到这儿）。"""
+    if not name.endswith('.wav') or not name[:-4].isdigit():
+        return JSONResponse({'error': '名字不对'}, status_code=400)
+    path = os.path.join(VOICE_DIR, name)
+    if not os.path.exists(path):
+        return JSONResponse({'error': '这句没存下来'}, status_code=404)
+    return FileResponse(path, media_type='audio/wav')
 
 
 # ---- 录音：按住说话 ----

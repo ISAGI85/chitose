@@ -211,7 +211,17 @@ const CLOSED_FACES = ['shut_smile', 'shut_open'];
 
 /* 这会儿脸上是不是由那层「平时的眼睛」做主（= 看起来是睁眼的）。 */
 function eyesOn() {
-  return baseFace === 'idle' || CLOSED_FACES.indexOf(baseFace) >= 0;
+  if (baseFace === 'idle') return true;
+  if (CLOSED_FACES.indexOf(baseFace) >= 0) return true;
+  /* 叹气 / 犯困用的那张（blink_talk）也是闭着眼的，但它不能一直加在
+     CLOSED_FACES 里：**说这句话的时候要闭着眼**（那才是叹气），
+     说完才把平时的眼睛盖回去。
+     宝宝 2026-11-10：「叹气时眼睛是闭着的，但说完话也是闭着的，
+     我想让她说完就睁开眼睛，不用等我下一句话」。
+     reply() 的 finally 会把 speakingNow 放掉再 syncEyes()，
+     所以这一句说完的瞬间，眼睛就睁开了。 */
+  if (baseFace === 'blink_talk') return !speakingNow;
+  return false;
 }
 
 /* 那层「睁着的眼睛」什么时候露出来。
@@ -533,25 +543,30 @@ function renderLog() {
     LOG_LATEST.classList.remove('show');
     return;
   }
-  LOG_LIST.innerHTML = LOG_ENTRIES.map((e) => {
+  LOG_LIST.innerHTML = LOG_ENTRIES.map((e, i) => {
     const me = e.who === 'user';
     const jp = e.jp ? '<div class="log-jp">' + esc(e.jp) + '</div>' : '';
     const mood = e.mood ? '<span class="log-mood">' + esc(e.mood) + '</span>' : '';
-    return '<div class="log-entry' + (me ? ' me' : '') + '">' +
+    // 有声音的那几条：整条可以点，点一下重放当时那句
+    const canPlay = !me && e.v;
+    const play = canPlay ? '<span class="log-play">▶</span>' : '';
+    return '<div class="log-entry' + (me ? ' me' : '') +
+      (canPlay ? ' has-voice' : '') + '" data-i="' + i + '">' +
       '<div class="log-who">' + (me ? '宝宝' : '千岁') + '</div>' +
       '<div class="log-cn">' + esc(e.cn) + '</div>' + jp +
-      '<div class="log-meta">' + mood + '<span>' + logStamp(e.t) + '</span></div>' +
+      '<div class="log-meta">' + mood + '<span>' + logStamp(e.t) + '</span>' + play + '</div>' +
       '</div>';
   }).join('');
   if (stick) requestAnimationFrame(() => { LOG_SCROLL.scrollTop = LOG_SCROLL.scrollHeight; updateLogLatest(); });
   else LOG_SCROLL.scrollTop = prev;
 }
 
-function addLog(cn, jp, mood, who) {
+function addLog(cn, jp, mood, who, voice) {
   if (!cn) return;
   LOG_ENTRIES.push({
     cn: String(cn), jp: jp ? String(jp) : '', mood: mood ? String(mood) : '',
     who: who === 'user' ? 'user' : '',
+    v: voice ? String(voice) : '',   // 服务端存的那句 wav，点记录时重放
     t: Date.now(),
   });
   LOG_ENTRIES = LOG_ENTRIES.slice(-50);
@@ -593,6 +608,37 @@ LOG_LATEST.addEventListener('click', () => {
 });
 LOG_SCROLL.addEventListener('scroll', updateLogLatest, { passive: true });
 LOG_PANEL.addEventListener('click', (e) => { if (e.target === LOG_PANEL) closeLog(); });
+
+/* 记录里点千岁那一条：把她当时那句重新放一遍，嘴也跟着动。
+   声音是服务端合成时存下来的原文件，所以跟当时一模一样。 */
+LOG_LIST.addEventListener('click', (ev) => {
+  const el = ev.target.closest('.log-entry.has-voice');
+  if (!el) return;
+  const e = LOG_ENTRIES[Number(el.dataset.i)];
+  if (e) replayVoice(e, el);
+});
+
+async function replayVoice(e, el) {
+  if (speakingNow) return;                 // 她正在说话，等这句说完再点
+  try {
+    const r = await fetch('/api/voice/' + encodeURIComponent(e.v));
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const ab = await audioCtx().decodeAudioData(await r.arrayBuffer());
+    if (speakingNow) return;
+    speakingNow = true;
+    el.classList.add('playing');
+    try {
+      await playBuffer(ab);
+    } finally {
+      speakingNow = false;
+      el.classList.remove('playing');
+      syncEyes();
+    }
+  } catch (err) {
+    console.error(err);
+    el.classList.remove('playing');
+  }
+}
 window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const a = document.activeElement;
@@ -800,7 +846,7 @@ async function reply(body) {
   // 服务器给了认识的心情就用；没给（或给了不认识的）就从正文开头的标签补
   const tag = (moodTag && MOOD_FACE[moodTag]) ? moodTag
     : (moodFromText(cn) || moodTag);
-  addLog(cn, jp, tag);
+  addLog(cn, jp, tag, '', body.voice);
   const my = ++speechSeq;
   speakingNow = true;
   try {
@@ -1000,6 +1046,7 @@ function applyTuning() {
   $('#tScale').value = tuning.s;
   $('#tX').value = tuning.axis;
   $('#tY').value = tuning.top;
+  markView();
 }
 
 function loadTuning() {
@@ -1021,6 +1068,34 @@ for (const [id, key] of [['#tScale', 's'], ['#tX', 'axis'], ['#tY', 'top']]) {
     saveTuning();
   });
 }
+
+/* 三种取景：特写 / 半身 / 全景。
+   说白了就是三组「大小 + 高度」，没有额外状态——拖滑杆也能调到一样的位置，
+   调到跟某个预设一样时那个按钮会自己亮起来（见 markView）。 */
+const VIEWS = {
+  close: { s: 0.65, top: 110 },
+  half:  { s: 0.47, top: 87 },
+  full:  { s: 0.30, top: 55 },
+};
+
+function markView() {
+  document.querySelectorAll('#tune .pre').forEach((b) => {
+    const v = VIEWS[b.dataset.view];
+    b.classList.toggle('on', !!v && Math.abs(tuning.s - v.s) < 0.001
+                                && Math.abs(tuning.top - v.top) < 2);
+  });
+}
+
+document.querySelectorAll('#tune .pre').forEach((b) => {
+  b.addEventListener('click', () => {
+    const v = VIEWS[b.dataset.view];
+    if (!v) return;
+    tuning.s = v.s;
+    tuning.top = v.top;
+    applyTuning();
+    saveTuning();
+  });
+});
 $('#gear').addEventListener('click', () => $('#tune').classList.toggle('open'));
 $('#tuneClose').addEventListener('click', () => $('#tune').classList.remove('open'));
 

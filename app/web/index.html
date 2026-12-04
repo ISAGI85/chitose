@@ -59,8 +59,14 @@
 </div>
 <div id="tune">
   <button class="close" id="tuneClose">收起</button>
+  <div class="row"><label>视角</label>
+    <div class="presets">
+      <button type="button" class="pre" data-view="close">特写</button>
+      <button type="button" class="pre" data-view="half">半身</button>
+      <button type="button" class="pre" data-view="full">全景</button>
+    </div></div>
   <div class="row"><label>大小</label>
-    <input type="range" id="tScale" min="0.28" max="0.78" step="0.005"><span class="val" id="vScale"></span></div>
+    <input type="range" id="tScale" min="0.18" max="0.95" step="0.005"><span class="val" id="vScale"></span></div>
   <div class="row"><label>左右</label>
     <input type="range" id="tX" min="400" max="1000" step="1"><span class="val" id="vX"></span></div>
   <div class="row"><label>上下</label>
@@ -103,5 +109,9 @@
 <!-- 视线跟随 + 图层视差。单独一个文件，app.js 不用知道它的存在。
      不要这个效果的话，删掉这一行就行。 -->
 <script src="gaze.js"></script>
+<!-- 头发的网格变形：只有头发层会飘。左右两边垂下来的发尾是身体图里
+     画死的，已经改回原样，不跟着动。原图和它的变换一点不动，
+     canvas 每帧照着抄。不要这个效果的话，删掉这一行就行。 -->
+<script src="hairfx.js"></script>
 </body>
 </html>

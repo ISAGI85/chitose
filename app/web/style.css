@@ -83,6 +83,10 @@ body.ready #figure{opacity:1}
    头发放到身体下面的话刘海会发糊（试过，一眼可见）。 */
 #L-body{z-index:1}
 #L-hair{z-index:2}
+/* 会飘的那片头发（hairfx.js 画在 canvas 上）。位置和变换每帧抄 #L-hair，
+   所以 z 序必须和它一样，压在身体上面、五官下面。
+   左右两边垂下来的发尾是身体图里画死的，不在这层里动。 */
+#L-hair-fx{z-index:2;pointer-events:none}
 #L-blush{z-index:3}
 #L-face{z-index:4}
 /* 她睁着的那双眼睛（只有眼睛，没带眉毛——一起淡会成鬼影）。
@@ -197,6 +201,14 @@ button:focus-visible,input:focus-visible{outline:1px solid var(--lamp);outline-o
 #tune input[type=range]{flex:1;accent-color:var(--lamp)}
 #tune .val{width:56px;text-align:right;color:var(--paper);
   font-variant-numeric:tabular-nums}
+/* 三种取景按钮：点一下就跳到对应的大小和高度，下面的滑杆再自己微调 */
+#tune .presets{display:flex;gap:8px;flex:1}
+#tune .pre{flex:none;padding:5px 15px;border:1px solid rgba(224,169,109,.30);
+  background:none;color:var(--ink);font-family:inherit;font-size:12px;
+  letter-spacing:.12em;border-radius:2px;cursor:pointer;
+  transition:background .18s,border-color .18s,color .18s}
+#tune .pre:hover{border-color:var(--lamp);color:var(--paper)}
+#tune .pre.on{background:rgba(224,169,109,.15);border-color:var(--lamp);color:var(--lamp)}
 #tune p{margin:14px 0 0;line-height:1.75;color:#7E6E75}
 #tune .close{position:absolute;right:16px;top:14px;background:none;border:none;
   color:var(--ink);cursor:pointer;font-size:14px;letter-spacing:.1em}
@@ -282,6 +294,17 @@ button:focus-visible,input:focus-visible{outline:1px solid var(--lamp);outline-o
   font-size:10.5px;letter-spacing:.08em;color:#6E5F66}
 .log-entry .log-mood{color:var(--lamp);border:1px solid rgba(224,169,109,.3);
   padding:0 5px;border-radius:2px}
+/* 有声音的那几条：整条可以点，点一下重放当时那句。
+   播放键做得很小，藏在时间后面，平时不抢眼。 */
+.log-entry.has-voice{cursor:pointer}
+.log-entry.has-voice .log-cn{transition:color .18s}
+.log-entry.has-voice:hover .log-cn{color:#F4E9EE}
+.log-entry .log-play{font-size:9px;color:rgba(224,169,109,.42);
+  transition:color .18s,transform .18s}
+.log-entry.has-voice:hover .log-play{color:var(--lamp)}
+.log-entry.playing{border-left-color:var(--lamp)}
+.log-entry.playing .log-play{color:var(--lamp);animation:logPlayPulse 1.1s ease-in-out infinite}
+@keyframes logPlayPulse{0%,100%{opacity:.45}50%{opacity:1}}
 .log-empty{padding:38px 0;text-align:center;color:#6E5F66;
   font-family:var(--mincho);font-size:14px;letter-spacing:.16em}
 #logLatest{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);
@@ -296,9 +319,14 @@ body.log-open #closet,body.log-open #logBtn{opacity:0;pointer-events:none}
 /* 她动起来（只在用户没关掉动效时） */
 @media (prefers-reduced-motion: no-preference){
   #breathe{animation:breathe 6.4s ease-in-out infinite}
+  /* 呼吸之外再给一点点重心偏移：绕脚底极轻地左右晃。
+     0.08° 在 3723 像素高的立绘上，头顶也就挪两三个屏幕像素——
+     看得出来「她在动」，但不会像整张纸片在摇。 */
   @keyframes breathe{
-    0%,100%{transform:scale(1)}
-    50%{transform:scale(1.0045) translateY(-1px)}
+    0%,100%{transform:scale(1) rotate(0deg)}
+    25%{transform:scale(1.0022) translateY(-.5px) rotate(.08deg)}
+    50%{transform:scale(1.0045) translateY(-1px) rotate(0deg)}
+    75%{transform:scale(1.0022) translateY(-.5px) rotate(-.08deg)}
   }
   body.ready #figure{animation:arrive .95s cubic-bezier(.2,.7,.25,1) both}
   @keyframes arrive{
